@@ -90,20 +90,66 @@ SYSCALL pfint()
 
   /* validate page existence */
   if (pt_entry->pt_pres == 0) {
-    /* load page from backing store */
-    int data_frame_idx;
+    /* get backing store id for page */
+    int bs_id, page_within_store;
 
-    if (get_frm(&data_frame_idx) == SYSERR) {
+    if (bsm_lookup(currpid, faulted_addr, &bs_id, &page_within_store) == SYSERR) {
+      kprintf("pfint: No Backing Store Mapping for Addr 0x%08x\n", faulted_addr);
       restore(ps);
       return SYSERR;
     }
 
-    /* update frame table for data page */
-    frm_tab[data_frame_idx].fr_status = FRM_MAPPED;
-    frm_tab[data_frame_idx].fr_pid = currpid;
-    frm_tab[data_frame_idx].fr_type = FR_PAGE;
-    frm_tab[data_frame_idx].fr_vpno = faulted_addr / NBPG;
-    frm_tab[data_frame_idx].fr_refcnt++;
+    /* check if bs page is already loaded */
+    int data_frame_idx = -1;
+    for (int frame_idx = 0; frame_idx < NFRAMES; frame_idx++) {
+        if (frm_tab[frame_idx].fr_status == FRM_MAPPED &&
+            frm_tab[frame_idx].fr_type == FR_PAGE) {
+
+            /* check if fr contains the same bs_page */
+            int existing_bs_id, existing_page;
+            unsigned long existing_vaddr = frm_tab[frame_idx].fr_vpno * NBPG;
+
+            if (bsm_lookup(frm_tab[frame_idx].fr_pid, existing_vaddr,
+                          &existing_bs_id, &existing_page) == OK) {
+                if (existing_bs_id == bs_id &&
+                    existing_page == page_within_store) {
+                    /* frame found; reuse */
+                    data_frame_idx = frame_idx;
+                    // kprintf("pfint: SHARING frame %d (BS %d, page %d) with pid %d\n",
+                    //        frame_idx, bs_id, page_within_store, frm_tab[frame_idx].fr_pid);
+                    break;
+                }
+            }
+        }
+    }
+
+    /* frame not found, allocate new frame */
+    if (data_frame_idx == -1) {
+        if (get_frm(&data_frame_idx) == SYSERR) {
+          restore(ps);
+          return SYSERR;
+        }
+
+        /* update frame table for data page */
+        frm_tab[data_frame_idx].fr_status = FRM_MAPPED;
+        frm_tab[data_frame_idx].fr_pid = currpid;
+        frm_tab[data_frame_idx].fr_type = FR_PAGE;
+        frm_tab[data_frame_idx].fr_vpno = faulted_addr / NBPG;
+        frm_tab[data_frame_idx].fr_refcnt = 1;
+
+        /* load page from backing store */
+        char *frame_addr = (char *)((FRAME0 + data_frame_idx) * NBPG);
+        read_bs(frame_addr, bs_id, page_within_store);
+
+        // kprintf("pfint: LOADED frame %d (BS %d, page %d) for pid %d\n",
+        //        data_frame_idx, bs_id, page_within_store, currpid);
+
+        /* add frame to frame queue */
+        insert_frame(data_frame_idx);
+    } else {
+        /* update ref count for shared */
+        frm_tab[data_frame_idx].fr_refcnt++;
+    }
 
     /* update page table entry */
     pt_entry->pt_pres = 1;
@@ -113,22 +159,6 @@ SYSCALL pfint()
     /* increment page table's ref count */
     int pt_frame_idx = pd_entry->pd_base - FRAME0;
     frm_tab[pt_frame_idx].fr_refcnt++;
-
-    /* get backing store for page */
-    int backing_store_id, page_within_store;
-
-    if (bsm_lookup(currpid, faulted_addr, &backing_store_id, &page_within_store) == SYSERR) {
-      kprintf("pfint: No Backing Store Mapping for Addr 0x%08x\n", faulted_addr);
-      restore(ps);
-      return SYSERR;
-    }
-
-    /* load page from backing store */
-    char *frame_addr = (char *)((FRAME0 + data_frame_idx) * NBPG);
-    read_bs(frame_addr, backing_store_id, page_within_store);
-
-    /* add frame to frame queue */
-    insert_frame(data_frame_idx);
   }
 
   /* mark access bit */

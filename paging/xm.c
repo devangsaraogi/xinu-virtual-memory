@@ -5,11 +5,6 @@
 #include <proc.h>
 #include <paging.h>
 
-/* 
-   D: KT
-   
-*/
-
 /*-------------------------------------------------------------------------
  * xmmap - map the virtual page to the backing store source with a 
  * permitted access range of npages (<= 256) for the calling process.

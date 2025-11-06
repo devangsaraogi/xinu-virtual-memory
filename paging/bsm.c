@@ -115,30 +115,43 @@ SYSCALL free_bsm(int i)
  * out variables.
  *-------------------------------------------------------------------------
  */
-SYSCALL bsm_lookup(int pid, long vaddr, int* store, int* pageth)
+SYSCALL bsm_lookup(int pid, unsigned long vaddr, int* store, int* pageth)
 {
     STATWORD(ps);
     disable(ps);
 
     /* convert virtual address to vpn */
-    int vpn = VADDR_TO_VPN(vaddr);
+    unsigned int vpn = vaddr / NBPG;
 
-    /* search for matching bs mapping */
-    for (int i=0; i<NBS; i++) {
-        bs_map_t *entry = &bsm_tab[i];
-        if(entry->bs_pid != pid) continue;
-        
-        /* match found, calc page offset */
-        *store = i;
-        *pageth = vpn - entry->bs_vpno;
-        
+    // DEBUG
+    // kprintf("bsm_lookup: pid=%d, vaddr=0x%lx, vpn=0x%x\n", pid, vaddr, vpn);
+    // kprintf("  proctab[%d]: store=%d, vhpno=0x%x\n", pid, proctab[pid].store, proctab[pid].vhpno);  
+
+    /* check if process has bs mapped */
+    int bs_id = proctab[pid].store;
+    if (bs_id == -1 || bs_id >= NBS) {
         restore(ps);
-        return OK;
+        return SYSERR;
     }
 
-    /* no mapping found */
+    /* check if vpn is within mapped range */
+    int vhpno = proctab[pid].vhpno;
+    int npages = bsm_tab[bs_id].bs_npages;
+
+    if (vpn < vhpno || vpn >= vhpno + npages) {
+        restore(ps);
+        return SYSERR;
+    }
+
+    /* set out variables */
+    *store = bs_id;
+    *pageth = vpn - vhpno;
+
+    // DEBUG
+    // kprintf("  Found: store=%d, pageth=%d\n", *store, *pageth);
+
     restore(ps);
-    return SYSERR;
+    return OK;
 }
 
 /*-------------------------------------------------------------------------
@@ -166,6 +179,11 @@ SYSCALL bsm_map(int pid, int vpno, int source, int npages)
 
     proctab[currpid].vhpno = vpno;             /* virtual heap info */
     proctab[currpid].store = source;
+
+    // DEBUG
+    // kprintf("bsm_map: pid=%d, vpno=0x%x, source=%d, npages=%d\n", pid, vpno, source, npages);
+    // kprintf("  bsm_tab[%d]: bs_pid=%d, bs_vpno=0x%x\n", source, entry->bs_pid, entry->bs_vpno);
+    // kprintf("  proctab[%d]: store=%d, vhpno=0x%x\n", currpid, proctab[currpid].store, proctab[currpid].vhpno);
 
     restore(ps);
     return OK;

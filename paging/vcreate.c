@@ -49,7 +49,7 @@ SYSCALL vcreate(procaddr,ssize,hsize,priority,name,nargs,args)
 
 	struct pentry *new_proc = &proctab[newpid];
 
-	/* map backing store to virtual page */
+	/* map virtual pages to backing store */
 	int vheap_start = 4096;
 	if(bsm_map(newpid, vheap_start, bs_id, hsize) == SYSERR) {
 		restore(ps);
@@ -68,23 +68,16 @@ SYSCALL vcreate(procaddr,ssize,hsize,priority,name,nargs,args)
 		return SYSERR;
 	}
 
-	/* Point vmemlist to the virtual heap address */
+	/* point vmemlist to the vheap address */
 	new_proc->vmemlist->mnext = (struct mblock *)(NBPG * vheap_start);
-	new_proc->vmemlist->mlen = 0;  /* Header has no size */
-
-	/* initialize vmemlist */
-	// new_proc->vmemlist->mnext = (struct mblock *)(NBPG * vheap_start_page);
-	// new_proc->vmemlist->mnext->mlen = NBPG * hsize;
+	new_proc->vmemlist->mlen = 0;  				/* header of vmemlist: 0 bytes */
 
 	/* initialize backing store memory structure */
 	struct mblock *bs_block = (struct mblock *)(BACKING_STORE_BASE + (bs_id * BACKING_STORE_UNIT_SIZE));
 	bs_block->mlen = NBPG * hsize;
 	bs_block->mnext = NULL;
 
-	// new_process->vmemlist->mnext = (struct mblock *)(NBPG * vheap_start_page);
-
-	// kprintf("vcreate: created pid %d, pdbr=0x%x, pstate=%d\n",
-	//         newpid, new_proc->pdbr, new_proc->pstate);
+	// kprintf("vcreate: created pid %d, pdbr=0x%x, pstate=%d\n", newpid, new_proc->pdbr, new_proc->pstate);
 
 	restore(ps);
 	return newpid;
@@ -96,7 +89,7 @@ SYSCALL vcreate(procaddr,ssize,hsize,priority,name,nargs,args)
  */
 LOCAL	newpid()
 {
-	int	pid;			/* process id to return		*/
+	int	pid;					/* process id to return		*/
 	int	i;
 
 	for (i=0 ; i<NPROC ; i++) {	/* check all NPROC slots	*/

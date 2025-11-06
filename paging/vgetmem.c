@@ -34,7 +34,8 @@ WORD	*vgetmem(nbytes)
 	struct mblock *curr_block;
 
 	for (curr_block=prev_block->mnext; 
-		 curr_block!=NULL; prev_block=curr_block, 
+		 curr_block!=NULL; 
+		 prev_block=curr_block, 
 		 curr_block=curr_block->mnext) {
 			
 		/* check if block is large enough */

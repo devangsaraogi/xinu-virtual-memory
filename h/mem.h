@@ -29,12 +29,13 @@
 				(int)roundmb(len) )
 
 struct	mblock	{
-	struct	mblock	*mnext;
-	unsigned int	mlen;
-	};
+	struct mblock *mnext; 	/* next free memory block in list	*/
+	unsigned int mlen;		/* size of this block		*/
+};
+
 extern	struct	mblock	memlist;	/* head of free memory list	*/
-extern	char	*maxaddr;		/* max memory address		*/
-extern	WORD	_end;			/* address beyond loaded memory	*/
-extern	WORD	*end;			/* &_end + FILLSIZE		*/
+extern	char	*maxaddr;			/* max memory address		*/
+extern	WORD	_end;				/* address beyond loaded memory	*/
+extern	WORD	*end;				/* &_end + FILLSIZE		*/
 
 #endif

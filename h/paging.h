@@ -75,6 +75,14 @@ SYSCALL read_bs(char *, bsd_t, int);
 SYSCALL write_bs(char *, bsd_t, int);
 SYSCALL release_bs(bsd_t);
 
+/* backing store mgmtmake fx */
+SYSCALL bsm_lookup(int pid, unsigned long vaddr, int* store, int* pageth);
+SYSCALL bsm_map(int pid, int vpno, int source, int npages);
+SYSCALL bsm_unmap(int pid, int vpno);
+SYSCALL get_bsm(int* avail);
+SYSCALL free_bsm(int i);
+SYSCALL init_bsm(void);
+
 /* debug flags */
 extern int debug;
 extern int evict_debug;
