@@ -1,9 +1,15 @@
-/* bsm.c - manage the backing store mapping*/
+/* bsm.c - manage the backing store mapping */
 
 #include <conf.h>
 #include <kernel.h>
 #include <paging.h>
 #include <proc.h>
+
+/* helper macro to check if backing store index is valid */
+#define VALID_BS_ID(id) ((id) >= 0 && (id) < NBS)
+
+/* helper macro to get vpn from address */
+#define VADDR_TO_VPN(addr) ((addr) >> 12)
 
 /*-------------------------------------------------------------------------
  * init_bsm - initialize bsm_tab
@@ -11,6 +17,21 @@
  */
 SYSCALL init_bsm()
 {
+    STATWORD(ps);
+    disable(ps);
+
+    /* clear all bs entries */
+    for (int i=0; i<NBS; i++) {
+        bs_map_t *entry = &bsm_tab[i];
+        entry->bs_status = BSM_UNMAPPED;
+        entry->bs_pid = -1;
+        entry->bs_vpno = 4096;
+        entry->bs_npages = 0;
+        entry->bs_sem = 0;
+    }
+
+    restore(ps);
+    return OK;
 }
 
 /*-------------------------------------------------------------------------
@@ -28,8 +49,23 @@ SYSCALL init_bsm()
  */
 SYSCALL get_bsm(int* avail)
 {
-}
+    STATWORD(ps);
+    disable(ps);
 
+    /* search for free space */
+    for (int i=0; i<NBS; i++) {
+        bs_map_t *entry = &bsm_tab[i];
+        if(entry->bs_status == BSM_UNMAPPED) {
+            *avail = entry - bsm_tab;
+            restore(ps);
+            return OK;
+        }
+    }
+
+    /* no free space */
+    restore(ps);
+    return SYSERR;
+}
 
 /*-------------------------------------------------------------------------
  * free_bsm - free backing store i in the bsm_tab
@@ -42,6 +78,25 @@ SYSCALL get_bsm(int* avail)
  */
 SYSCALL free_bsm(int i)
 {
+    STATWORD(ps);
+    disable(ps);
+
+    /* validate backing store index */
+    if(!VALID_BS_ID(i)) {
+        restore(ps);
+        return SYSERR;
+    }
+
+    /* reset entry */
+    bs_map_t *entry = &bsm_tab[i];
+    entry->bs_status = BSM_UNMAPPED;
+    entry->bs_pid = -1;
+    entry->bs_vpno = 4096;
+    entry->bs_npages = 0;
+    entry->bs_sem = 0;
+
+    restore(ps);
+    return OK;
 }
 
 /*-------------------------------------------------------------------------
@@ -62,8 +117,29 @@ SYSCALL free_bsm(int i)
  */
 SYSCALL bsm_lookup(int pid, long vaddr, int* store, int* pageth)
 {
-}
+    STATWORD(ps);
+    disable(ps);
 
+    /* convert virtual address to vpn */
+    int vpn = VADDR_TO_VPN(vaddr);
+
+    /* search for matching bs mapping */
+    for (int i=0; i<NBS; i++) {
+        bs_map_t *entry = &bsm_tab[i];
+        if(entry->bs_pid != pid) continue;
+        
+        /* match found, calc page offset */
+        *store = i;
+        *pageth = vpn - entry->bs_vpno;
+        
+        restore(ps);
+        return OK;
+    }
+
+    /* no mapping found */
+    restore(ps);
+    return SYSERR;
+}
 
 /*-------------------------------------------------------------------------
  * bsm_map - add a mapping into bsm_tab for the given pid starting at the
@@ -72,9 +148,28 @@ SYSCALL bsm_lookup(int pid, long vaddr, int* store, int* pageth)
  */
 SYSCALL bsm_map(int pid, int vpno, int source, int npages)
 {
+    STATWORD(ps);
+    disable(ps);
+
+    /* validate backing store index */
+    if(!VALID_BS_ID(source)) {
+        restore(ps);
+        return SYSERR;
+    }
+
+    /* configure entry */
+    bs_map_t *entry = &bsm_tab[source];
+    entry->bs_status = BSM_MAPPED;
+    entry->bs_pid = pid;
+    entry->bs_vpno = vpno;
+    entry->bs_npages = npages;
+
+    proctab[currpid].vhpno = vpno;             /* virtual heap info */
+    proctab[currpid].store = source;
+
+    restore(ps);
+    return OK;
 }
-
-
 
 /*-------------------------------------------------------------------------
  * bsm_unmap - delete the mapping from bsm_tab that corresponds to the 
@@ -83,6 +178,23 @@ SYSCALL bsm_map(int pid, int vpno, int source, int npages)
  */
 SYSCALL bsm_unmap(int pid, int vpno)
 {
+    /* search for the mapping */
+    for (int i=0; i<NBS; i++) {
+        bs_map_t *entry = &bsm_tab[i];
+
+        /* get correct mapping */
+        if (entry->bs_pid == pid && entry->bs_vpno == vpno) {
+            /* clear mapping */
+            entry->bs_status = BSM_UNMAPPED;
+            entry->bs_pid = -1;
+            entry->bs_vpno = 0;
+            entry->bs_npages = 0;
+            return OK;
+        }
+    }
+
+    /* mapping not found */
+    return SYSERR;    
 }
 
 

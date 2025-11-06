@@ -96,6 +96,8 @@ SYSCALL create(procaddr,ssize,priority,name,nargs,args)
 	*--saddr = 0;		/* %edi */
 	*pushsp = pptr->pesp = (unsigned long)saddr;
 
+	/* create page directory for the process */
+	create_ptdir(pid);	
 	restore(ps);
 
 	return(pid);

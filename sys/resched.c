@@ -4,6 +4,7 @@
 #include <kernel.h>
 #include <proc.h>
 #include <q.h>
+#include <paging.h>
 
 unsigned long currSP;	/* REAL sp of current process */
 
@@ -83,6 +84,12 @@ int	resched()
 	PrintSaved(nptr);
 #endif
 	
+	// DEBUG
+	// kprintf("Switching to pid %d, CR3=0x%x\n", currpid, nptr->pdbr);
+	
+	/* switch to new page directory */	
+	write_cr3(nptr->pdbr); 
+
 	ctxsw(&optr->pesp, optr->pirmask, &nptr->pesp, nptr->pirmask);
 
 #ifdef	DEBUG

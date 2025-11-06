@@ -25,33 +25,37 @@ extern	int	start();
 LOCAL		sysinit();
 
 /* Declarations of major kernel variables */
-struct	pentry	proctab[NPROC]; /* process table			*/
-int	nextproc;		/* next process slot to use in create	*/
-struct	sentry	semaph[NSEM];	/* semaphore table			*/
-int	nextsem;		/* next sempahore slot to use in screate*/
-struct	qent	q[NQENT];	/* q table (see queue.c)		*/
-int	nextqueue;		/* next slot in q structure to use	*/
-char	*maxaddr;		/* max memory address (set by sizmem)	*/
-struct	mblock	memlist;	/* list of free memory blocks		*/
+struct	pentry	proctab[NPROC]; 	/* process table			*/
+int	nextproc;						/* next process slot to use in create	*/
+
+struct	sentry	semaph[NSEM];		/* semaphore table			*/
+int	nextsem;						/* next sempahore slot to use in screate */
+
+struct	qent	q[NQENT];			/* q table (see queue.c)		*/
+int	nextqueue;						/* next slot in q structure to use	*/
+
+char	*maxaddr;					/* max memory address (set by sizmem)	*/
+struct	mblock	memlist;			/* list of free memory blocks		*/
+
 #ifdef	Ntty
-struct  tty     tty[Ntty];	/* SLU buffers and mode control		*/
+struct  tty     tty[Ntty];			/* SLU buffers and mode control		*/
 #endif
 
 /* active system status */
-int	numproc;		/* number of live user processes	*/
-int	currpid;		/* id of currently running process	*/
-int	reboot = 0;		/* non-zero after first boot		*/
+int	numproc;						/* number of live user processes	*/
+int	currpid;						/* id of currently running process	*/
+int	reboot = 0;						/* non-zero after first boot		*/
 
-int	rdyhead,rdytail;	/* head/tail of ready list (q indicies)	*/
-char 	vers[100];
-int	console_dev;		/* the console device			*/
+int	rdyhead, rdytail;				/* scheduling queue pointers head/tail of ready list (q indicies)	*/
+char 	vers[100];      			/* version string - don't know what this is :/ */
+int	console_dev;					/* the console device			*/
 
 /*  added for the demand paging */
 int page_replace_policy = SC;
 
 /************************************************************************/
-/***				NOTE:				      ***/
-/***								      ***/
+/***   NOTE:			            	      						  ***/
+/***								                                  ***/
 /***   This is where the system begins after the C environment has    ***/
 /***   been established.  Interrupts are initially DISABLED, and      ***/
 /***   must eventually be enabled explicitly.  This routine turns     ***/
@@ -60,62 +64,63 @@ int page_replace_policy = SC;
 /***   execute code that might cause it to be suspended, wait for a   ***/
 /***   semaphore, or put to sleep, or exit.  In particular, it must   ***/
 /***   not do I/O unless it uses kprintf for polled output.           ***/
-/***								      ***/
+/***								                                  ***/
 /************************************************************************/
 
 /*------------------------------------------------------------------------
  *  nulluser  -- initialize system and become the null process (id==0)
  *------------------------------------------------------------------------
  */
-nulluser()				/* babysit CPU when no one is home */
+
+/* system entry point */
+nulluser()						/* babysit CPU when no one is home */
 {
-        int userpid;
+    int userpid;
 
 	console_dev = SERIAL0;		/* set console to COM0 */
 
-	initevec();
+	initevec();					/* initializing interrupt vectore table */
 
 	kprintf("system running up!\n");
-	sysinit();
+	sysinit();					/* system initialization */
 
-	enable();		/* enable interrupts */
+	enable();					/* enable interrupts */
 
 	sprintf(vers, "PC Xinu %s", VERSION);
 	kprintf("\n\n%s\n", vers);
+	
 	if (reboot++ < 1)
 		kprintf("\n");
 	else
 		kprintf("   (reboot %d)\n", reboot);
 
+	kprintf("%d bytes real mem\n", (unsigned long) maxaddr+1);
 
-	kprintf("%d bytes real mem\n",
-		(unsigned long) maxaddr+1);
 #ifdef DETAIL	
 	kprintf("    %d", (unsigned long) 0);
 	kprintf(" to %d\n", (unsigned long) (maxaddr) );
 #endif	
 
-	kprintf("%d bytes Xinu code\n",
-		(unsigned long) ((unsigned long) &end - (unsigned long) start));
+	kprintf("%d bytes Xinu code\n", (unsigned long) ((unsigned long) &end - (unsigned long) start));
+
 #ifdef DETAIL	
 	kprintf("    %d", (unsigned long) start);
 	kprintf(" to %d\n", (unsigned long) &end );
 #endif
 
 #ifdef DETAIL	
-	kprintf("%d bytes user stack/heap space\n",
-		(unsigned long) ((unsigned long) maxaddr - (unsigned long) &end));
+	kprintf("%d bytes user stack/heap space\n", (unsigned long) ((unsigned long) maxaddr - (unsigned long) &end));
 	kprintf("    %d", (unsigned long) &end);
 	kprintf(" to %d\n", (unsigned long) maxaddr);
 #endif	
 	
-	kprintf("clock %sabled\n", clkruns == 1?"en":"dis");
-
+	kprintf("clock %sabled\n", clkruns == 1? "en":"dis");
 
 	/* create a process to execute the user's main program */
-	userpid = create(main,INITSTK,INITPRIO,INITNAME,INITARGS);
+	userpid = create(main, INITSTK, INITPRIO, INITNAME, INITARGS);
 	resume(userpid);
 
+	/* become the null process - infinite loop that runs when no other processes are ready */
 	while (TRUE)
 		/* empty */;
 }
@@ -127,14 +132,12 @@ nulluser()				/* babysit CPU when no one is home */
 LOCAL
 sysinit()
 {
-	static	long	currsp;
+	static	long	currsp;			
 	int	i,j;
-	struct	pentry	*pptr;
-	struct	sentry	*sptr;
-	struct	mblock	*mptr;
-	SYSCALL pfintr();
-
-	
+	struct	pentry	*pptr;			/* pointer for process table entry   */
+	struct	sentry	*sptr;			/* pointer for semaphone table entry */
+	struct	mblock	*mptr;    		/* pointer for memory block    		 */
+	SYSCALL pfintr();				/* page fault interrupt handler */
 
 	numproc = 0;			/* initialize system variables */
 	nextproc = NPROC-1;
@@ -144,29 +147,29 @@ sysinit()
 	/* initialize free memory list */
 	/* PC version has to pre-allocate 640K-1024K "hole" */
 	if (maxaddr+1 > HOLESTART) {
-		memlist.mnext = mptr = (struct mblock *) roundmb(&end);
+		/* creating first memory block from end of kernel to start of hole */
+		memlist.mnext = mptr = (struct mblock *) roundmb(&end);  /* roundmb: memory alignment macro/function */
 		mptr->mnext = (struct mblock *)HOLEEND;
-		mptr->mlen = (int) truncew(((unsigned) HOLESTART -
-	     		 (unsigned)&end));
+		mptr->mlen = (int) truncew(((unsigned) HOLESTART - (unsigned)&end));
         mptr->mlen -= 4;
 
+		/* creating second memory end of hole to end of memory */
 		mptr = (struct mblock *) HOLEEND;
 		mptr->mnext = 0;
-		mptr->mlen = (int) truncew((unsigned)maxaddr - HOLEEND -
-	      		NULLSTK);
+		mptr->mlen = (int) truncew((unsigned)maxaddr - HOLEEND - NULLSTK);
 /*
 		mptr->mlen = (int) truncew((unsigned)maxaddr - (4096 - 1024 ) *  4096 - HOLEEND - NULLSTK);
 */
 	} else {
+		/* alternative memory list initialization for systems without a hole */
 		/* initialize free memory list */
 		memlist.mnext = mptr = (struct mblock *) roundmb(&end);
 		mptr->mnext = 0;
-		mptr->mlen = (int) truncew((unsigned)maxaddr - (int)&end -
-			NULLSTK);
+		mptr->mlen = (int) truncew((unsigned)maxaddr - (int)&end - NULLSTK);
 	}
 	
-
-	for (i=0 ; i<NPROC ; i++)	/* initialize process table */
+	/* initialize process table; mark all processes as free */
+	for (i=0 ; i<NPROC ; i++)	
 		proctab[i].pstate = PRFREE;
 
 
@@ -178,7 +181,7 @@ sysinit()
 	clkinit();			/* initialize r.t.clock	*/
 #endif
 
-	mon_init();     /* init monitor */
+	mon_init();     	/* init monitor */
 
 #ifdef NDEVS
 	for (i=0 ; i<NDEVS ; i++ ) {	    
@@ -188,8 +191,11 @@ sysinit()
 
 	pptr = &proctab[NULLPROC];	/* initialize null process entry */
 	pptr->pstate = PRCURR;
+
+	/* set up null process a current process */
 	for (j=0; j<7; j++)
 		pptr->pname[j] = "prnull"[j];
+
 	pptr->plimit = (WORD)(maxaddr + 1) - NULLSTK;
 	pptr->pbase = (WORD) maxaddr - 3;
 /*
@@ -198,18 +204,30 @@ sysinit()
 */
 	pptr->pesp = pptr->pbase-4;	/* for stkchk; rewritten before used */
 	*( (int *)pptr->pbase ) = MAGIC;
+
 	pptr->paddr = (WORD) nulluser;
 	pptr->pargs = 0;
 	pptr->pprio = 0;
+
 	currpid = NULLPROC;
 
+	/* initializig all semaphores as free and creates their queues */
 	for (i=0 ; i<NSEM ; i++) {	/* initialize semaphores */
 		(sptr = &semaph[i])->sstate = SFREE;
 		sptr->sqtail = 1 + (sptr->sqhead = newqueue());
 	}
 
-	rdytail = 1 + (rdyhead=newqueue());/* initialize ready list */
+	/* initialized ready queue for process scheduling */
+	rdytail = 1 + (rdyhead=newqueue());
 
+	/* initialize paging system */
+	init_frm();								/* initialize frame table */
+	init_bsm();								/* initialize backing store map */
+	init_globalpt();						/* create global page tables */
+	create_ptdir(NULLPROC);					/* create page directory for null process */
+	set_evec(14, pfintr);					/* install page fault handler */
+	write_cr3(proctab[NULLPROC].pdbr);		/* load page directory */
+	enable_paging();						/* turn on paging */
 
 	return(OK);
 }
@@ -228,7 +246,6 @@ int	n;
 {
 	DELAY(n);
 }
-
 
 #define	NBPG	4096
 

@@ -8,6 +8,7 @@
 #include <io.h>
 #include <q.h>
 #include <stdio.h>
+#include <paging.h>
 
 /*------------------------------------------------------------------------
  * kill  --  kill a process and remove it from the system
@@ -38,6 +39,15 @@ SYSCALL kill(int pid)
 		close(dev);
 	
 	send(pptr->pnxtkin, pid);
+
+	/* clean up paging structures */
+	for(int i=0; i<NFRAMES; i++) {
+		/* free all frames owned by this process */
+		if(frm_tab[i].fr_pid == pid && frm_tab[i].fr_status == FRM_MAPPED) free_frm(i);
+
+		/* free backing store as well (if exists) */
+		if(pptr->store!=-1) release_bs(pptr->store);
+	}
 
 	freestk(pptr->pbase, pptr->pstklen);
 	switch (pptr->pstate) {
