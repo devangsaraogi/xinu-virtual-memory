@@ -28,6 +28,7 @@ SYSCALL init_bsm()
         entry->bs_vpno = 4096;
         entry->bs_npages = 0;
         entry->bs_sem = 0;
+        entry->bs_id = -1;
     }
 
     restore(ps);
@@ -94,6 +95,7 @@ SYSCALL free_bsm(int i)
     entry->bs_vpno = 4096;
     entry->bs_npages = 0;
     entry->bs_sem = 0;
+    entry->bs_id = -1;
 
     restore(ps);
     return OK;
@@ -123,35 +125,28 @@ SYSCALL bsm_lookup(int pid, unsigned long vaddr, int* store, int* pageth)
     /* convert virtual address to vpn */
     unsigned int vpn = vaddr / NBPG;
 
-    // DEBUG
-    // kprintf("bsm_lookup: pid=%d, vaddr=0x%lx, vpn=0x%x\n", pid, vaddr, vpn);
-    // kprintf("  proctab[%d]: store=%d, vhpno=0x%x\n", pid, proctab[pid].store, proctab[pid].vhpno);  
+    /* search all bs mappings */
+    for (int i=0; i<NBS; i++) {
+        bs_map_t *entry = &bsm_tab[i];
 
-    /* check if process has bs mapped */
-    int bs_id = proctab[pid].store;
-    if (bs_id == -1 || bs_id >= NBS) {
-        restore(ps);
-        return SYSERR;
+        /* check if bs is map to proc and vpn inrange */
+        if (entry->bs_status == BSM_MAPPED &&
+            entry->bs_pid == pid &&
+            vpn >= entry->bs_vpno &&
+            vpn < entry->bs_vpno + entry->bs_npages) {
+
+            /* found correct backing store for virt page */
+            *store = entry->bs_id;
+            *pageth = vpn - entry->bs_vpno;
+
+            restore(ps);
+            return OK;
+        }
     }
 
-    /* check if vpn is within mapped range */
-    int vhpno = proctab[pid].vhpno;
-    int npages = bsm_tab[bs_id].bs_npages;
-
-    if (vpn < vhpno || vpn >= vhpno + npages) {
-        restore(ps);
-        return SYSERR;
-    }
-
-    /* set out variables */
-    *store = bs_id;
-    *pageth = vpn - vhpno;
-
-    // DEBUG
-    // kprintf("  Found: store=%d, pageth=%d\n", *store, *pageth);
-
+    /* no mapping for virt page */
     restore(ps);
-    return OK;
+    return SYSERR;
 }
 
 /*-------------------------------------------------------------------------
@@ -170,20 +165,31 @@ SYSCALL bsm_map(int pid, int vpno, int source, int npages)
         return SYSERR;
     }
 
+    /* find a free bsm_tab entry */
+    int free_entry = -1;
+    for (int i=0; i<NBS; i++) {
+        if (bsm_tab[i].bs_status==BSM_UNMAPPED) {
+            free_entry = i;
+            break;
+        }
+    }
+
+    /* no free bsm_tab entries */
+    if (free_entry == -1) {
+        restore(ps);
+        return SYSERR;
+    }
+
     /* configure entry */
-    bs_map_t *entry = &bsm_tab[source];
+    bs_map_t *entry = &bsm_tab[free_entry];
     entry->bs_status = BSM_MAPPED;
     entry->bs_pid = pid;
     entry->bs_vpno = vpno;
     entry->bs_npages = npages;
+    entry->bs_id = source;                     /* set backing store id */
 
     proctab[currpid].vhpno = vpno;             /* virtual heap info */
     proctab[currpid].store = source;
-
-    // DEBUG
-    // kprintf("bsm_map: pid=%d, vpno=0x%x, source=%d, npages=%d\n", pid, vpno, source, npages);
-    // kprintf("  bsm_tab[%d]: bs_pid=%d, bs_vpno=0x%x\n", source, entry->bs_pid, entry->bs_vpno);
-    // kprintf("  proctab[%d]: store=%d, vhpno=0x%x\n", currpid, proctab[currpid].store, proctab[currpid].vhpno);
 
     restore(ps);
     return OK;
@@ -207,6 +213,7 @@ SYSCALL bsm_unmap(int pid, int vpno)
             entry->bs_pid = -1;
             entry->bs_vpno = 0;
             entry->bs_npages = 0;
+            entry->bs_id = -1;
             return OK;
         }
     }

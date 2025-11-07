@@ -41,12 +41,51 @@ SYSCALL xmmap(int virtpage, bsd_t source, int npages)
 SYSCALL xmunmap(int virtpage)
 {
   // kprintf("To be implemented!");
+  STATWORD ps;
+  disable(ps);
 
   /* validate */
-  if (virtpage < 4096) return SYSERR;  /* cannot un=map global memory region */
+  if (virtpage < 4096) {
+    restore(ps);
+    return SYSERR;  /* cannot un=map global memory region */
+  }
 
-  /* no mapping found */
-  if (bsm_unmap(currpid, virtpage) == SYSERR) return SYSERR; 
+  /* backing store mapping to get npages */
+  int bs_id = -1;
+  int npages = 0;
+  for (int i=0; i<NBS; i++) {
+    if (bsm_tab[i].bs_status == BSM_MAPPED &&
+        bsm_tab[i].bs_pid == currpid &&
+        bsm_tab[i].bs_vpno == virtpage) {
+      bs_id = i;
+      npages = bsm_tab[i].bs_npages;
+      break;
+    }
+  }
 
+  if (bs_id==-1) {
+    restore(ps);
+    return SYSERR;  /* no mapping found */
+  }
+
+  /* free all frames in virt page range */
+  for (int i=0; i<NFRAMES; i++) {
+    if (frm_tab[i].fr_status == FRM_MAPPED &&
+        frm_tab[i].fr_pid == currpid &&
+        frm_tab[i].fr_type == FR_PAGE &&
+        frm_tab[i].fr_vpno >= virtpage &&
+        frm_tab[i].fr_vpno < virtpage + npages) {
+      /* free frame */
+      free_frm(i);
+    }
+  }
+
+  /* Remove the backing store mapping */
+  if (bsm_unmap(currpid, virtpage) == SYSERR) {
+    restore(ps);
+    return SYSERR;
+  }
+
+  restore(ps);
   return OK;
 }

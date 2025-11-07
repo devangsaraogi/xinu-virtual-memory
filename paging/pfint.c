@@ -18,8 +18,10 @@ SYSCALL pfint()
 
   /* get faulted address from cr2 */
   unsigned int faulted_addr = read_cr2();
-  //DEBUG
-  // kprintf("Page fault at addr 0x%x, pid=%d\n", faulted_addr, currpid);
+  // DEBUG
+  // if (evict_debug)
+  //   kprintf("PFINT: addr=0x%08x, pid=%d\n", faulted_addr, currpid);
+
   virt_addr_t *addr_components = (virt_addr_t *)&faulted_addr;
 
   /* get current proc page dir */
@@ -30,7 +32,7 @@ SYSCALL pfint()
     /* invalid offset, kill process */
     kprintf("pfint: Invalid Address 0x%08x for pid %d\n", faulted_addr, currpid);
     kill(currpid);
-    
+
     restore(ps);
     return SYSERR;
   }
@@ -44,13 +46,16 @@ SYSCALL pfint()
     int pt_frame_idx;
 
     if (get_frm(&pt_frame_idx) == SYSERR) {
-        restore(ps);
-        return SYSERR;
+      // kprintf("PFINT ERROR: get_frm failed for page table, addr=0x%08x\n", faulted_addr);
+      kill(currpid);
+      restore(ps);
+      return SYSERR;
     }
+    // kprintf("PFINT: allocated PT frame %d\n", pt_frame_idx);
 
     /* init new page table; all entries not present */
     pt_t *new_page_table = (pt_t *)((FRAME0 + pt_frame_idx) * NBPG);
-    for (int i = 0; i < 1024; i++) {
+    for (int i=0; i<1024; i++) {
       pt_t *pt = &new_page_table[i];
       pt->pt_pres = 0;
       pt->pt_write = 0;
@@ -102,53 +107,71 @@ SYSCALL pfint()
     /* check if bs page is already loaded */
     int data_frame_idx = -1;
     for (int frame_idx = 0; frame_idx < NFRAMES; frame_idx++) {
-        if (frm_tab[frame_idx].fr_status == FRM_MAPPED &&
-            frm_tab[frame_idx].fr_type == FR_PAGE) {
+      if (frm_tab[frame_idx].fr_status == FRM_MAPPED &&
+          frm_tab[frame_idx].fr_type == FR_PAGE) {
 
-            /* check if fr contains the same bs_page */
-            int existing_bs_id, existing_page;
-            unsigned long existing_vaddr = frm_tab[frame_idx].fr_vpno * NBPG;
+        /* find bs-frame; search all bs-entries */
+        unsigned int frame_vpno = frm_tab[frame_idx].fr_vpno;
 
-            if (bsm_lookup(frm_tab[frame_idx].fr_pid, existing_vaddr,
-                          &existing_bs_id, &existing_page) == OK) {
-                if (existing_bs_id == bs_id &&
-                    existing_page == page_within_store) {
-                    /* frame found; reuse */
-                    data_frame_idx = frame_idx;
-                    // kprintf("pfint: SHARING frame %d (BS %d, page %d) with pid %d\n",
-                    //        frame_idx, bs_id, page_within_store, frm_tab[frame_idx].fr_pid);
-                    break;
-                }
+        for (int bs = 0; bs < NBS; bs++) {
+          if (bsm_tab[bs].bs_status == BSM_MAPPED &&
+              frame_vpno >= bsm_tab[bs].bs_vpno &&
+              frame_vpno < bsm_tab[bs].bs_vpno + bsm_tab[bs].bs_npages) {
+
+            /* found bs */
+            int existing_page = frame_vpno - bsm_tab[bs].bs_vpno;
+
+            /* check if same bs */
+            if (bsm_tab[bs].bs_id == bs_id && existing_page == page_within_store) {
+              /* if same bs; reuse */
+              data_frame_idx = frame_idx;
+              // kprintf("pfint: SHARING frame %d (BS %d, page %d) with pid %d\n",
+              //        frame_idx, bs_id, page_within_store, frm_tab[frame_idx].fr_pid);
+              break;
             }
+          }
         }
+        
+        /* found shared frame */
+        if (data_frame_idx!=-1)
+          break; 
+      }
     }
 
     /* frame not found, allocate new frame */
-    if (data_frame_idx == -1) {
-        if (get_frm(&data_frame_idx) == SYSERR) {
-          restore(ps);
-          return SYSERR;
-        }
+    if (data_frame_idx==-1) {
+      if (get_frm(&data_frame_idx) == SYSERR) {
+        // kprintf("PFINT ERROR: get_frm failed for data page, addr=0x%08x\n", faulted_addr);
+        kill(currpid);
+        restore(ps);
+        return SYSERR;
+      }
+      // kprintf("PFINT: allocated data frame %d\n", data_frame_idx);
 
-        /* update frame table for data page */
-        frm_tab[data_frame_idx].fr_status = FRM_MAPPED;
-        frm_tab[data_frame_idx].fr_pid = currpid;
-        frm_tab[data_frame_idx].fr_type = FR_PAGE;
-        frm_tab[data_frame_idx].fr_vpno = faulted_addr / NBPG;
-        frm_tab[data_frame_idx].fr_refcnt = 1;
+      /* update frame table for data page */
+      // kprintf("DEBUG: updating frm_tab[%d]\n", data_frame_idx);
+      frm_tab[data_frame_idx].fr_status = FRM_MAPPED;
+      frm_tab[data_frame_idx].fr_pid = currpid;
+      frm_tab[data_frame_idx].fr_type = FR_PAGE;
+      frm_tab[data_frame_idx].fr_vpno = faulted_addr / NBPG;
+      frm_tab[data_frame_idx].fr_refcnt = 1;
 
-        /* load page from backing store */
-        char *frame_addr = (char *)((FRAME0 + data_frame_idx) * NBPG);
-        read_bs(frame_addr, bs_id, page_within_store);
+      /* load page from backing store */
+      char *frame_addr = (char *)((FRAME0 + data_frame_idx) * NBPG);
+      // kprintf("DEBUG: calling read_bs, frame_addr=0x%x, bs_id=%d, page=%d\n", frame_addr, bs_id, page_within_store);
+      read_bs(frame_addr, bs_id, page_within_store);
+      // kprintf("DEBUG: read_bs completed\n");
 
-        // kprintf("pfint: LOADED frame %d (BS %d, page %d) for pid %d\n",
-        //        data_frame_idx, bs_id, page_within_store, currpid);
+      // kprintf("pfint: LOADED frame %d (BS %d, page %d) for pid %d\n",
+      //        data_frame_idx, bs_id, page_within_store, currpid);
 
-        /* add frame to frame queue */
-        insert_frame(data_frame_idx);
+      /* add frame to frame queue */
+      // kprintf("DEBUG: calling insert_frame(%d)\n", data_frame_idx);
+      insert_frame(data_frame_idx);
+      // kprintf("DEBUG: insert_frame completed\n");
     } else {
-        /* update ref count for shared */
-        frm_tab[data_frame_idx].fr_refcnt++;
+      /* update ref count for shared */
+      frm_tab[data_frame_idx].fr_refcnt++;
     }
 
     /* update page table entry */
@@ -167,8 +190,8 @@ SYSCALL pfint()
   /* reload cr3 */
   write_cr3(page_dir_base);
 
+  // kprintf("PFINT: SUCCESS for addr=0x%08x\n", faulted_addr);
+
   restore(ps);
   return OK;
 }
-
-
